@@ -1,0 +1,275 @@
+---
+title: "Penerapan Ordinary Bootstrap dan Cluster Bootstrap untuk Estimasi Koefisien Regresi pada Data Produksi Kopi di Provinsi Lampung"
+author: "Kelompok 1 Tugas Besar Komputasi Statistik RA 2026"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+# 1. Memuat Package dan Data
+
+## 1.1 Memuat Package
+
+```{r load-packages}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(knitr)
+
+# set.seed menjaga agar hasil acak (resampling) selalu sama setiap notebook dijalankan ulang
+set.seed(123)
+```
+
+## 1.2 Membaca Data Mentah
+
+```{r baca-data}
+url_produksi <- "https://raw.githubusercontent.com/mftmaulana/Bootstrap-Panel-Regression/refs/heads/main/dataset/produksi-kopi-robusta-20192023.csv"
+url_luas <- "https://raw.githubusercontent.com/mftmaulana/Bootstrap-Panel-Regression/refs/heads/main/dataset/luas-areal-kopi-robusta-20192023.csv"
+
+produksi_wide <- read.csv(url_produksi, stringsAsFactors = FALSE)
+luas_wide <- read.csv("C:/Users/Hype G12/Downloads/luas-areal-kopi-robusta-20192023.csv", stringsAsFactors = FALSE)
+
+# Lihat sekilas strukturnya
+kable(head(produksi_wide[, c("nama_kabupaten_kota", "tahun_2019", "tahun_2020", "tahun_2021")]),
+      caption = "Contoh data produksi (masih format wide)")
+```
+
+Format perlu diubah menjadi format panel (satu baris = satu kombinasi wilayah-tahun) agar bisa dipakai untuk regresi dan Bootstrap.
+
+## 1.3 Mengubah ke Format Panel
+
+```{r format-panel}
+# Ubah data luas dari wide -> long (tahun jadi baris, bukan kolom)
+luas_long <- luas_wide %>%
+  select(nama_kabupaten_kota, starts_with("tahun_")) %>%
+  pivot_longer(starts_with("tahun_"),
+               names_to = "tahun", names_prefix = "tahun_",
+               values_to = "luas_tm") %>%
+  mutate(tahun = as.integer(tahun))
+
+# Ubah data produksi dengan cara yang sama
+produksi_long <- produksi_wide %>%
+  select(nama_kabupaten_kota, starts_with("tahun_")) %>%
+  pivot_longer(starts_with("tahun_"),
+               names_to = "tahun", names_prefix = "tahun_",
+               values_to = "produksi") %>%
+  mutate(tahun = as.integer(tahun))
+
+# Gabungkan keduanya menjadi satu data panel berdasarkan wilayah dan tahun
+panel_data <- inner_join(produksi_long, luas_long,
+                          by = c("nama_kabupaten_kota", "tahun")) %>%
+  arrange(nama_kabupaten_kota, tahun)
+
+cat("Jumlah baris:", nrow(panel_data), "(seharusnya 15 wilayah x 5 tahun = 75)\n")
+cat("Jumlah kabupaten/kota:", length(unique(panel_data$nama_kabupaten_kota)), "\n")
+
+kable(head(panel_data, 6), caption = "Contoh data panel (format panjang)")
+```
+
+------------------------------------------------------------------------
+
+# 2. Analisis Deskriptif
+
+## 2.1 Rata-rata Produksi dan Luas per Kabupaten/Kota
+
+```{r deskriptif-kab}
+ringkasan_kab <- panel_data %>%
+  group_by(nama_kabupaten_kota) %>%
+  summarise(rata_produksi = mean(produksi),
+            rata_luas_tm  = mean(luas_tm),
+            .groups = "drop") %>%
+  arrange(desc(rata_produksi))
+
+kable(ringkasan_kab, digits = 1,
+      col.names = c("Kabupaten/Kota", "Rata-rata Produksi (ton)", "Rata-rata Luas TM (ha)"))
+```
+
+Lampung Barat dan Tanggamus jauh mendominasi produksi kopi dibandingkan kabupaten/kota lain. Kesenjangan skala ini wajar diingat karena nanti akan memengaruhi seberapa besar pengaruh (leverage) tiap wilayah terhadap hasil regresi dan Bootstrap.
+
+## 2.2 Tren Produksi Total per Tahun
+
+```{r tren-tahunan, fig.width=6, fig.height=3.5}
+tren_tahunan <- panel_data %>%
+  group_by(tahun) %>%
+  summarise(total_produksi = sum(produksi), .groups = "drop")
+
+ggplot(tren_tahunan, aes(x = tahun, y = total_produksi)) +
+  geom_line(color = "steelblue") +
+  geom_point(color = "steelblue", size = 2) +
+  geom_text(aes(label = format(round(total_produksi), big.mark = ".")),
+            vjust = -1, size = 3.2, color = "black") +
+  labs(title = "Total Produksi Kopi Provinsi Lampung, 2019-2023",
+       x = "Tahun", y = "Produksi (ton)") +
+  scale_y_continuous(expand = expansion(mult = c(0.08, 0.15))) +
+  theme_minimal()
+```
+
+## 2.3 Hubungan Luas Tanaman Menghasilkan dan Produksi
+
+```{r scatter-xy, fig.width=6, fig.height=3.5}
+ggplot(panel_data, aes(x = luas_tm, y = produksi)) +
+  geom_point(aes(color = nama_kabupaten_kota), show.legend = FALSE) +
+  labs(title = "Hubungan Luas Tanaman Menghasilkan dan Produksi Kopi",
+       x = "Luas Tanaman Menghasilkan (ha)", y = "Produksi (ton)") +
+  theme_minimal()
+```
+
+Secara visual, wilayah dengan luas tanaman menghasilkan yang besar juga cenderung memiliki produksi yang besar. Namun pola ini sebagian besar terbentuk dari *perbedaan antarwilayah* (satu wilayah vs wilayah lain), bukan dari perubahan di dalam satu wilayah dari tahun ke tahun.
+
+------------------------------------------------------------------------
+
+# 3. Model Regresi
+
+Model yang digunakan adalah regresi dengan **efek tetap wilayah** (Fixed Effect), yaitu:
+
+$$Produksi_{it} = \alpha_i + \beta_1 \cdot LuasTM_{it} + \varepsilon_{it}$$
+
+```{r model-fe}
+model_fe <- lm(produksi ~ luas_tm + factor(nama_kabupaten_kota), data = panel_data)
+
+koef_asli <- unname(coef(model_fe)["luas_tm"])
+se_naif   <- summary(model_fe)$coefficients["luas_tm", "Std. Error"]
+
+cat("Koefisien luas_tm :", round(koef_asli, 4), "\n")
+cat("Standard error (naif, mengasumsikan error saling bebas):", round(se_naif, 4), "\n")
+```
+
+Koefisien luas_tm bernilai positif (\~0,27), artinya penambahan luas tanaman menghasilkan berasosiasi dengan kenaikan produksi. Standard error di atas dihitung dengan cara biasa (mengasumsikan semua error saling bebas/IID). Padahal observasi dari wilayah yang sama pada tahun berbeda kemungkinan saling berkorelasi.
+
+------------------------------------------------------------------------
+
+# 4. Ordinary Bootstrap
+
+**Ide dasar:** mengambil ulang 75 baris data secara acak dengan pengembalian, tanpa memedulikan baris itu berasal dari wilayah mana. Struktur wilayah-tahun diabaikan sepenuhnya.
+
+## 4.1 Fungsi Satu Replikasi
+
+```{r fungsi-ordinary}
+# Fungsi bantu: menghitung ulang koefisien luas_tm dari suatu data
+hitung_koef_fe <- function(data) {
+  model <- lm(produksi ~ luas_tm + factor(nama_kabupaten_kota), data = data)
+  unname(coef(model)["luas_tm"])
+}
+
+# Satu kali replikasi Ordinary Bootstrap:
+# ambil 75 baris secara acak DENGAN pengembalian dari seluruh data
+ordinary_boot_once <- function(data) {
+  idx <- sample(nrow(data), size = nrow(data), replace = TRUE)
+  hitung_koef_fe(data[idx, ])
+}
+```
+
+## 4.2 Menjalankan 2.000 Replikasi
+
+```{r jalankan-ordinary}
+B <- 2000
+set.seed(123)
+ordinary_boot <- replicate(B, ordinary_boot_once(panel_data))
+
+ordinary_se <- sd(ordinary_boot)
+ordinary_ci <- quantile(ordinary_boot, c(0.025, 0.975))
+
+cat("Standard Error (Ordinary Bootstrap):", round(ordinary_se, 4), "\n")
+cat("Interval Kepercayaan 95%:", round(ordinary_ci[1], 4), "-", round(ordinary_ci[2], 4), "\n")
+```
+
+Karena Ordinary Bootstrap mengacak baris tanpa memedulikan asal wilayahnya, ketergantungan antarwaktu di dalam satu wilayah ikut "terabaikan" pada setiap replikasi. Hasil SE dan CI dari metode ini akan menjadi pembanding (*baseline*) terhadap Cluster Bootstrap pada bagian berikutnya.
+
+------------------------------------------------------------------------
+
+# 5. Cluster Bootstrap
+
+**Ide dasar:** mengambil ulang **seluruh kabupaten/kota** sebagai satu kesatuan. Jika satu kabupaten/kota terpilih, seluruh data 5 tahunnya ikut terbawa bersama, sehingga struktur ketergantungan di dalam wilayah tetap terjaga.
+
+## 5.1 Fungsi Satu Replikasi
+
+```{r fungsi-cluster}
+cluster_boot_once <- function(data) {
+  id_wilayah <- unique(data$nama_kabupaten_kota)
+
+  # pilih ulang 15 kabupaten/kota dengan pengembalian
+  terpilih <- sample(id_wilayah, size = length(id_wilayah), replace = TRUE)
+
+  # untuk setiap wilayah terpilih, ambil SELURUH baris (5 tahun) miliknya
+  boot_data <- do.call(rbind, lapply(terpilih, function(k) {
+    data[data$nama_kabupaten_kota == k, ]
+  }))
+
+  hitung_koef_fe(boot_data)
+}
+```
+
+## 5.2 Menjalankan 2.000 Replikasi
+
+```{r jalankan-cluster}
+set.seed(123)
+cluster_boot <- replicate(B, cluster_boot_once(panel_data))
+
+cluster_se <- sd(cluster_boot)
+cluster_ci <- quantile(cluster_boot, c(0.025, 0.975))
+
+cat("Standard Error (Cluster Bootstrap):", round(cluster_se, 4), "\n")
+cat("Interval Kepercayaan 95%:", round(cluster_ci[1], 4), "-", round(cluster_ci[2], 4), "\n")
+```
+
+Karena resampling dilakukan pada level kabupaten/kota (bukan baris), ketergantungan antarwaktu di dalam satu wilayah tetap terjaga pada setiap replikasi.
+
+------------------------------------------------------------------------
+
+# 6. Perbandingan Hasil
+
+## 6.1 Tabel Perbandingan
+
+```{r tabel-bandingan}
+tabel_bandingan <- tibble(
+  Metode = c("Ordinary Bootstrap", "Cluster Bootstrap"),
+  Estimasi_Koefisien = c(koef_asli, koef_asli),
+  Standard_Error = c(ordinary_se, cluster_se),
+  CI_Bawah = c(ordinary_ci[1], cluster_ci[1]),
+  CI_Atas  = c(ordinary_ci[2], cluster_ci[2])
+) %>%
+  mutate(Lebar_CI = CI_Atas - CI_Bawah)
+
+kable(tabel_bandingan, digits = 4,
+      col.names = c("Metode", "Estimasi Koefisien", "Standard Error",
+                    "Batas Bawah CI", "Batas Atas CI", "Lebar CI"))
+```
+
+## 6.2 Visualisasi Perbandingan Interval Kepercayaan
+
+```{r plot-bandingan, fig.width=6, fig.height=3}
+ggplot(tabel_bandingan, aes(x = Metode, y = Estimasi_Koefisien)) +
+  geom_pointrange(aes(ymin = CI_Bawah, ymax = CI_Atas), color = "steelblue") +
+  coord_flip() +
+  labs(title = "Perbandingan Interval Kepercayaan 95% Koefisien luas_tm",
+       x = NULL, y = "Koefisien dan Interval Kepercayaan 95%") +
+  theme_minimal()
+```
+
+## 6.3 Distribusi Hasil Resampling
+
+```{r plot-distribusi, fig.width=6, fig.height=3}
+distribusi_boot <- bind_rows(
+  tibble(Metode = "Ordinary Bootstrap", koef = ordinary_boot),
+  tibble(Metode = "Cluster Bootstrap", koef = cluster_boot)
+)
+
+ggplot(distribusi_boot, aes(x = koef, fill = Metode)) +
+  geom_histogram(bins = 40, alpha = 0.7, position = "identity") +
+  facet_wrap(~Metode, scales = "free_y") +
+  labs(title = "Distribusi Koefisien Hasil Resampling",
+       x = "Koefisien luas_tm", y = "Frekuensi") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+Kedua metode memberikan titik estimasi koefisien yang **sama persis** (karena keduanya meresampling data yang sama, hanya caranya berbeda), tetapi standard error dan lebar interval kepercayaan berbeda.
+
+------------------------------------------------------------------------
