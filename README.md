@@ -21,7 +21,7 @@ Untuk menjalankan ulang analisis dari file notebook.Rmd, pastikan perangkat Anda
 - Paket R yang digunakan di dalam notebook.Rmd (misalnya rmarkdown, plm, dplyr, ggplot2, dsb. — sesuaikan dengan library yang dipakai di script Anda).
 
 ## Cara Menjalankan
-Clone repositori ini
+1. Clone repositori ini
 ```Bash
 git clone [https://github.com/mftmaulana/Bootstrap-Panel-Regression.git](https://github.com/mftmaulana/Bootstrap-Panel-Regression.git)
 cd Bootstrap-Panel-Regression
