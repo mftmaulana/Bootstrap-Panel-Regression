@@ -1,4 +1,4 @@
-# Bootstrap Panel Regression
+# PENERAPAN ORDINARY BOOTSTRAP DAN CLUSTER BOOTSTRAP UNTUK ESTIMASI KOEFISIEN REGRESI PADA DATA PRODUKSI KOPI DI PROVINSI LAMPUNG
 
 Repositori ini berisi analisis **Regresi Data Panel** dengan penerapan metode **Ordinary Bootstrap** menggunakan data luas areal dan produksi kopi robusta periode 2019–2023. 
 
@@ -9,8 +9,11 @@ Bootstrap-Panel-Regression/
 ├── dataset/
 │   ├── luas-areal-kopi-robusta-20192023.csv
 │   └── produksi-kopi-robusta-20192023.csv
-├── notebook.Rmd       # Kode analisis R Markdown
-├── Hasil.html         # Hasil output analisis yang sudah di-render
+├── CodeR_1_RA.Rmd      
+├── Laporan_1_RA.docs
+├── PPT_1_RA.pptx
+├── Poster_1_RA.pdf      # unduh raw untuk melihat
+├── Video_1_RA.mp4       # unduh raw untuk melihat
 └── README.md
 ```
 
